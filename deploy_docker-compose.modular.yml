@@ -1,0 +1,210 @@
+# Stack modular completo The Kids Voice — cada función, un sistema maduro.
+# Uso:
+#   cp deploy/.env.modular.example .env   (completa secretos EN EL SERVIDOR)
+#   docker compose -f deploy/docker-compose.modular.yml --profile full up -d
+# Perfiles: core = Ari + Evolution · full = fase 1 completa · phase2 = extra
+# Servidor fase 1 recomendado: 4 vCPU / 8 GB RAM. Respaldos diarios fuera del VPS.
+services:
+  ari:
+    build: ..
+    profiles: [core, full, phase2]
+    restart: unless-stopped
+    env_file: ../.env
+    environment:
+      EVOLUTION_URL: http://evolution:8080
+      ESPOCRM_URL: http://espocrm:80
+      EASYAPPOINTMENTS_URL: http://easyappointments:80
+      CHATWOOT_URL: http://chatwoot:3000
+      MATOMO_URL: http://matomo:80
+    ports: ["3001:3001"]
+    volumes: [ari-data:/data]
+
+  evolution:
+    image: atendai/evolution-api:latest
+    profiles: [core, full, phase2]
+    restart: unless-stopped
+    environment:
+      AUTHENTICATION_API_KEY: ${EVOLUTION_API_KEY:?define EVOLUTION_API_KEY en .env}
+      DATABASE_ENABLED: "false"
+      CACHE_REDIS_ENABLED: "false"
+      CACHE_LOCAL_ENABLED: "true"
+    ports: ["8080:8080"]
+    volumes: [evolution-instances:/evolution/instances]
+
+  postgres:
+    image: postgres:16-alpine
+    profiles: [full, phase2]
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?define POSTGRES_PASSWORD en .env}
+    volumes: [postgres-data:/var/lib/postgresql/data]
+
+  redis:
+    image: redis:7-alpine
+    profiles: [full, phase2]
+    restart: unless-stopped
+    volumes: [redis-data:/data]
+
+  mariadb:
+    image: mariadb:11
+    profiles: [full, phase2]
+    restart: unless-stopped
+    environment:
+      MARIADB_ROOT_PASSWORD: ${MARIADB_ROOT_PASSWORD:?define MARIADB_ROOT_PASSWORD en .env}
+    volumes: [mariadb-data:/var/lib/mysql]
+
+  chatwoot:
+    image: chatwoot/chatwoot:latest
+    profiles: [full, phase2]
+    restart: unless-stopped
+    depends_on: [postgres, redis]
+    environment:
+      FRONTEND_URL: ${CHATWOOT_FRONTEND_URL:-http://localhost:3000}
+      SECRET_KEY_BASE: ${CHATWOOT_SECRET_KEY_BASE:?define CHATWOOT_SECRET_KEY_BASE en .env}
+      POSTGRES_HOST: postgres
+      POSTGRES_USERNAME: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DATABASE: chatwoot
+      REDIS_URL: redis://redis:6379
+      INSTALLATION_ENV: docker
+    ports: ["3000:3000"]
+    volumes: [chatwoot-data:/app/storage]
+    command: ["bundle", "exec", "rails", "s", "-p", "3000", "-b", "0.0.0.0"]
+
+  chatwoot-sidekiq:
+    image: chatwoot/chatwoot:latest
+    profiles: [full, phase2]
+    restart: unless-stopped
+    depends_on: [postgres, redis]
+    environment:
+      FRONTEND_URL: ${CHATWOOT_FRONTEND_URL:-http://localhost:3000}
+      SECRET_KEY_BASE: ${CHATWOOT_SECRET_KEY_BASE}
+      POSTGRES_HOST: postgres
+      POSTGRES_USERNAME: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DATABASE: chatwoot
+      REDIS_URL: redis://redis:6379
+      INSTALLATION_ENV: docker
+    volumes: [chatwoot-data:/app/storage]
+    command: ["bundle", "exec", "sidekiq", "-C", "config/sidekiq.yml"]
+
+  espocrm:
+    image: espocrm/espocrm:latest
+    profiles: [full, phase2]
+    restart: unless-stopped
+    depends_on: [mariadb]
+    environment:
+      ESPOCRM_DATABASE_PLATFORM: Mysql
+      ESPOCRM_DATABASE_HOST: mariadb
+      ESPOCRM_DATABASE_NAME: espocrm
+      ESPOCRM_DATABASE_USER: root
+      ESPOCRM_DATABASE_PASSWORD: ${MARIADB_ROOT_PASSWORD}
+      ESPOCRM_ADMIN_USERNAME: ${ESPOCRM_ADMIN_USERNAME:-admin}
+      ESPOCRM_ADMIN_PASSWORD: ${ESPOCRM_ADMIN_PASSWORD:?define ESPOCRM_ADMIN_PASSWORD en .env}
+      ESPOCRM_SITE_URL: ${ESPOCRM_SITE_URL:-http://localhost:8081}
+    ports: ["8081:80"]
+    volumes: [espocrm-data:/var/www/html]
+
+  easyappointments:
+    image: alextselegidis/easyappointments:latest
+    profiles: [full, phase2]
+    restart: unless-stopped
+    depends_on: [mariadb]
+    environment:
+      BASE_URL: ${EASYAPPOINTMENTS_BASE_URL:-http://localhost:8082}
+      DB_HOST: mariadb
+      DB_NAME: easyappointments
+      DB_USERNAME: root
+      DB_PASSWORD: ${MARIADB_ROOT_PASSWORD}
+    ports: ["8082:80"]
+    volumes: [easyappointments-data:/var/www/html/storage]
+
+  activepieces:
+    image: activepieces/activepieces:latest
+    profiles: [full, phase2]
+    restart: unless-stopped
+    depends_on: [postgres, redis]
+    environment:
+      AP_FRONTEND_URL: ${ACTIVEPIECES_FRONTEND_URL:-http://localhost:8083}
+      AP_POSTGRES_DATABASE: activepieces
+      AP_POSTGRES_HOST: postgres
+      AP_POSTGRES_PORT: "5432"
+      AP_POSTGRES_USERNAME: postgres
+      AP_POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      AP_REDIS_HOST: redis
+      AP_REDIS_PORT: "6379"
+      AP_ENCRYPTION_KEY: ${ACTIVEPIECES_ENCRYPTION_KEY:?define ACTIVEPIECES_ENCRYPTION_KEY en .env}
+      AP_JWT_SECRET: ${ACTIVEPIECES_JWT_SECRET:?define ACTIVEPIECES_JWT_SECRET en .env}
+      AP_EXECUTION_MODE: UNSANDBOXED
+    ports: ["8083:80"]
+    volumes: [activepieces-data:/root/.activepieces]
+
+  matomo:
+    image: matomo:latest
+    profiles: [full, phase2]
+    restart: unless-stopped
+    depends_on: [mariadb]
+    environment:
+      MATOMO_DATABASE_HOST: mariadb
+      MATOMO_DATABASE_USERNAME: root
+      MATOMO_DATABASE_PASSWORD: ${MARIADB_ROOT_PASSWORD}
+      MATOMO_DATABASE_DBNAME: matomo
+    ports: ["8084:80"]
+    volumes: [matomo-data:/var/www/html]
+
+  # ---- Fase 2 (se encienden cuando el cliente los necesite) ----
+  nextcloud:
+    image: nextcloud:stable
+    profiles: [phase2]
+    restart: unless-stopped
+    depends_on: [postgres, redis]
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_DB: nextcloud
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      NEXTCLOUD_ADMIN_USER: ${NEXTCLOUD_ADMIN_USER:-admin}
+      NEXTCLOUD_ADMIN_PASSWORD: ${NEXTCLOUD_ADMIN_PASSWORD:-cambia-esto-en-el-servidor}
+    ports: ["8085:80"]
+    volumes: [nextcloud-data:/var/www/html]
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:latest
+    profiles: [phase2]
+    restart: unless-stopped
+    depends_on: [postgres]
+    environment:
+      KC_DB: postgres
+      KC_DB_URL_HOST: postgres
+      KC_DB_USERNAME: postgres
+      KC_DB_PASSWORD: ${POSTGRES_PASSWORD}
+      KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN:-admin}
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-cambia-esto-en-el-servidor}
+    ports: ["8086:8080"]
+    command: ["start-dev"]
+
+  formbricks:
+    image: ghcr.io/formbricks/formbricks:latest
+    profiles: [phase2]
+    restart: unless-stopped
+    depends_on: [postgres]
+    environment:
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/formbricks
+      NEXTAUTH_SECRET: ${FORMBRICKS_NEXTAUTH_SECRET:-cambia-esto-en-el-servidor}
+      ENCRYPTION_KEY: ${FORMBRICKS_ENCRYPTION_KEY:-cambia-esto-en-el-servidor-32chars}
+      WEBAPP_URL: ${FORMBRICKS_WEBAPP_URL:-http://localhost:8087}
+      NEXTAUTH_URL: ${FORMBRICKS_WEBAPP_URL:-http://localhost:8087}
+    ports: ["8087:3000"]
+
+volumes:
+  ari-data:
+  evolution-instances:
+  postgres-data:
+  redis-data:
+  mariadb-data:
+  chatwoot-data:
+  espocrm-data:
+  easyappointments-data:
+  activepieces-data:
+  matomo-data:
+  nextcloud-data:

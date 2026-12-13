@@ -1,0 +1,41 @@
+# Ari + Evolution API (WhatsApp oficial por QR) en el VPS.
+# 1) cp .env.example .env y completa los valores en el servidor.
+# 2) docker compose up -d --build
+# 3) En Evolution crea la instancia "ari-kids-voice", vincula el WhatsApp
+#    oficial escaneando el QR y apunta su webhook a:
+#    http://ari:3001/webhook/evolution  (evento MESSAGES_UPSERT)
+services:
+  ari:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      EVOLUTION_URL: http://evolution:8080
+    ports:
+      - "3001:3001"
+    volumes:
+      - ari-data:/data
+  evolution:
+    image: atendai/evolution-api:latest
+    restart: unless-stopped
+    environment:
+      AUTHENTICATION_API_KEY: ${EVOLUTION_API_KEY}
+      DATABASE_ENABLED: "false"
+      CACHE_REDIS_ENABLED: "false"
+      CACHE_LOCAL_ENABLED: "true"
+    ports:
+      - "8080:8080"
+    volumes:
+      - evolution-instances:/evolution/instances
+  # Cerebro open source local (opcional): docker compose --profile local-llm up -d
+  # y luego: docker compose exec ollama ollama pull qwen2.5:7b
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["local-llm"]
+    restart: unless-stopped
+    volumes:
+      - ollama-models:/root/.ollama
+volumes:
+  ari-data:
+  evolution-instances:
+  ollama-models:
